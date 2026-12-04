@@ -1,0 +1,375 @@
+---
+title: "CS 108 Statistics — Project 3: Sleep-EDF Analysis"
+date: "2026-12-04"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 5
+)
+```
+
+# 1. Dataset Description
+
+**Source.** Sleep-EDF Expanded database, Sleep-Cassette subset, available through PhysioNet ([Sleep-EDF Expanded](https://physionet.org/content/sleep-edfx/1.0.0/); DOI: 10.13026/C2X676). The supplied data were processed from the original Hypnogram EDF files.
+
+**Observation.** The summary dataset contains one row per sleep recording. The interval dataset contains one row per sleep-stage annotation interval within a recording. The two files therefore have different observational units and are used for different levels of description.
+
+**Sample size.** The supplied recording-summary file contains 153 recordings. The recording identifiers follow a naming pattern in which the first five characters identify the participant. There are 78 distinct participant identifiers: 75 participants have two recordings and 3 participants have one recording. For the paired hypothesis test, one recording per participant is retained, giving an analysis sample of 78 participants. This avoids counting two recordings from the same participant as independent observations.
+
+**Variables.** The main variables used in this analysis are:
+
+| Variable | Meaning | Unit / type |
+|---|---|---|
+| `recording_id` | Identifier of the sleep recording | Character identifier |
+| `participant_id` | Participant identifier derived from the first five characters of `recording_id` | Character identifier |
+| `n1_minutes` | Duration classified as N1 sleep | Minutes |
+| `n2_minutes` | Duration classified as N2 sleep | Minutes |
+| `n3_minutes` | Duration classified as N3 sleep | Minutes |
+| `n4_minutes` | Duration classified as N4 sleep | Minutes |
+| `rem_minutes` | Duration classified as REM sleep | Minutes |
+| `nrem_minutes` | Sum of N1, N2, N3, and N4 durations | Minutes |
+
+The summary file also includes sleep-window start and end times, sleep-window duration, wake duration, movement duration, unscored duration, known scored duration, total sleep-stage duration, and REM percentage. The interval file includes recording ID, onset time, interval duration, original stage label, standardized stage label, and interval end time. Durations in the interval file are measured in seconds.
+
+# 2. Data Preparation
+
+## 2.1 Data Import and Structure Examination
+
+The two CSV files were imported into R. The summary file is used for the recording-level analysis, while the interval file is imported and inspected to document the structure of the underlying sleep-stage annotations.
+
+```{r load-data, echo=TRUE}
+sleep_summary <- read.csv(
+  "recording_sleep_summary.csv",
+  stringsAsFactors = FALSE
+)
+
+sleep_intervals <- read.csv(
+  "sleep_stage_intervals.csv",
+  stringsAsFactors = FALSE
+)
+
+dim(sleep_summary)
+dim(sleep_intervals)
+
+names(sleep_summary)
+names(sleep_intervals)
+
+str(sleep_summary)
+str(sleep_intervals)
+```
+
+The summary file contains `r nrow(sleep_summary)` rows and `r ncol(sleep_summary)` columns. The interval file contains `r nrow(sleep_intervals)` rows and `r ncol(sleep_intervals)` columns. Each row in the summary file represents a complete recording summary, whereas each row in the interval file represents an individual annotated interval.
+
+## 2.2 Missing Values, Inconsistencies, and Unusual Observations
+
+Missing values were checked for every variable in both datasets. The table below reports the number and percentage of missing values in the recording-summary dataset.
+
+```{r missing-summary}
+missing_summary <- data.frame(
+  Variable = names(sleep_summary),
+  Missing = sapply(sleep_summary, function(x) sum(is.na(x))),
+  Missing_Percent = round(
+    sapply(sleep_summary, function(x) mean(is.na(x))) * 100,
+    2
+  )
+)
+
+knitr::kable(
+  missing_summary,
+  row.names = FALSE,
+  caption = "Missing values in the recording-summary dataset"
+)
+```
+
+```{r missing-intervals}
+missing_intervals <- data.frame(
+  Variable = names(sleep_intervals),
+  Missing = sapply(sleep_intervals, function(x) sum(is.na(x))),
+  Missing_Percent = round(
+    sapply(sleep_intervals, function(x) mean(is.na(x))) * 100,
+    2
+  )
+)
+
+knitr::kable(
+  missing_intervals,
+  row.names = FALSE,
+  caption = "Missing values in the sleep-stage interval dataset"
+)
+```
+
+Duration variables should be non-negative. The following checks identify any negative values in the main duration variables before the analysis dataset is created.
+
+```{r integrity-checks}
+duration_vars <- c(
+  "sleep_window_duration_minutes",
+  "wake_minutes",
+  "n1_minutes",
+  "n2_minutes",
+  "n3_minutes",
+  "n4_minutes",
+  "rem_minutes",
+  "movement_minutes",
+  "unscored_minutes",
+  "known_scored_minutes",
+  "total_sleep_stage_minutes"
+)
+
+negative_duration_counts <- data.frame(
+  Variable = duration_vars,
+  Negative_Values = sapply(
+    sleep_summary[duration_vars],
+    function(x) sum(x < 0, na.rm = TRUE)
+  )
+)
+
+knitr::kable(
+  negative_duration_counts,
+  row.names = FALSE,
+  caption = "Negative values in recording duration variables"
+)
+```
+
+No observations are removed solely because they are unusual. Any exclusion used for the hypothesis test is documented in the next subsection.
+
+## 2.3 Data Type Conversions and Explicit Explanations
+
+The recording identifiers are retained as character variables because they are labels, not numerical measurements. The sleep-stage labels in the interval dataset are converted to factors because they represent categories. The participant identifier is derived from the first five characters of the recording identifier, following the repeated-ID pattern in the supplied summary file.
+
+```{r conversions}
+sleep_summary$recording_id <- as.character(sleep_summary$recording_id)
+sleep_summary$participant_id <- substr(sleep_summary$recording_id, 1, 5)
+
+sleep_intervals$recording_id <- as.character(sleep_intervals$recording_id)
+sleep_intervals$stage <- factor(sleep_intervals$stage)
+sleep_intervals$stage_label_raw <- factor(sleep_intervals$stage_label_raw)
+
+table(table(sleep_summary$participant_id))
+length(unique(sleep_summary$participant_id))
+```
+
+The summary file contains repeated recordings for most participants. To support an independent participant-level paired analysis, the first available recording in sorted recording-ID order is retained for each participant. The NREM duration is calculated as the sum of N1, N2, N3, and N4 durations. The analysis dataset includes complete, non-negative NREM and REM durations.
+
+```{r analysis-dataset}
+sleep_summary <- sleep_summary[
+  order(sleep_summary$recording_id),
+]
+
+sleep_one_per_participant <- sleep_summary[
+  !duplicated(sleep_summary$participant_id),
+]
+
+sleep_one_per_participant$nrem_minutes <-
+  with(
+    sleep_one_per_participant,
+    n1_minutes + n2_minutes + n3_minutes + n4_minutes
+  )
+
+sleep_analysis <- sleep_one_per_participant[
+  complete.cases(
+    sleep_one_per_participant[
+      c("participant_id", "nrem_minutes", "rem_minutes")
+    ]
+  ),
+]
+
+sleep_analysis <- sleep_analysis[
+  sleep_analysis$nrem_minutes >= 0 &
+    sleep_analysis$rem_minutes >= 0,
+]
+
+sample_size_table <- data.frame(
+  Stage = c(
+    "Original recording-summary rows",
+    "Unique participants",
+    "Recordings after retaining one per participant",
+    "Complete observations in the analysis"
+  ),
+  Number = c(
+    nrow(sleep_summary),
+    length(unique(sleep_summary$participant_id)),
+    nrow(sleep_one_per_participant),
+    nrow(sleep_analysis)
+  )
+)
+
+knitr::kable(
+  sample_size_table,
+  row.names = FALSE,
+  caption = "Sample size at each data-preparation stage"
+)
+```
+
+The first available recording is selected in a reproducible way rather than treating repeated recordings from the same participant as independent. This selection may not represent all nights for each participant; the hypothesis test therefore concerns the selected recording per participant.
+
+# 3. First Hypothesis Test: NREM and REM Duration
+
+## 3.1 Research Question and Hypotheses
+
+**Research question.** For the selected recording of each participant, is the mean NREM sleep duration different from the mean REM sleep duration?
+
+NREM duration is calculated as the sum of N1, N2, N3, and N4 durations. Both NREM and REM durations are measured in minutes and are observed for the same recording. Therefore, the measurements are paired.
+
+Let \(D\) denote the difference between NREM and REM duration:
+
+\[
+D = \text{NREM duration} - \text{REM duration}.
+\]
+
+The hypotheses are:
+
+\[
+H_0: \mu_D = 0
+\]
+
+\[
+H_1: \mu_D \ne 0
+\]
+
+A two-sided paired-samples t-test is used because the research question asks whether the two mean durations differ, without specifying a direction in advance. The significance level is \(\alpha = 0.05\).
+
+## 3.2 Descriptive Statistics
+
+The following table summarizes the two sleep-stage durations and the within-recording difference.
+
+```{r descriptive-statistics}
+sleep_analysis$difference <- with(
+  sleep_analysis,
+  nrem_minutes - rem_minutes
+)
+
+descriptive_table <- data.frame(
+  Variable = c("NREM duration", "REM duration", "NREM - REM difference"),
+  N = nrow(sleep_analysis),
+  Mean = c(
+    mean(sleep_analysis$nrem_minutes),
+    mean(sleep_analysis$rem_minutes),
+    mean(sleep_analysis$difference)
+  ),
+  SD = c(
+    sd(sleep_analysis$nrem_minutes),
+    sd(sleep_analysis$rem_minutes),
+    sd(sleep_analysis$difference)
+  ),
+  Median = c(
+    median(sleep_analysis$nrem_minutes),
+    median(sleep_analysis$rem_minutes),
+    median(sleep_analysis$difference)
+  ),
+  Minimum = c(
+    min(sleep_analysis$nrem_minutes),
+    min(sleep_analysis$rem_minutes),
+    min(sleep_analysis$difference)
+  ),
+  Maximum = c(
+    max(sleep_analysis$nrem_minutes),
+    max(sleep_analysis$rem_minutes),
+    max(sleep_analysis$difference)
+  )
+)
+
+knitr::kable(
+  descriptive_table,
+  digits = 2,
+  row.names = FALSE,
+  caption = "Descriptive statistics for NREM and REM duration"
+)
+```
+
+## 3.3 Assumptions and Diagnostic Checks
+
+The paired t-test requires paired measurements, independence between participant-level pairs, and an approximately normal distribution of the within-pair differences. Pairing is appropriate because NREM and REM durations come from the same recording. Retaining one recording per participant avoids treating repeated recordings from one participant as independent pairs.
+
+The distribution of the paired differences is examined using a histogram and a Normal Q-Q plot.
+
+```{r difference-histogram}
+hist(
+  sleep_analysis$difference,
+  breaks = 12,
+  main = "Distribution of NREM - REM Duration",
+  xlab = "NREM - REM duration (minutes)"
+)
+```
+
+```{r difference-qq}
+qqnorm(
+  sleep_analysis$difference,
+  main = "Normal Q-Q Plot of NREM - REM Differences"
+)
+qqline(sleep_analysis$difference, col = "red")
+```
+
+
+
+The histogram and Q-Q plot are examined for substantial departures from normality and possible extreme observations.
+
+## 3.4 Test Execution and Results
+
+A paired t-test is conducted at the 5% significance level. The test reports the t-statistic, degrees of freedom, p-value, and 95% confidence interval for the mean paired difference.
+
+```{r paired-ttest}
+alpha <- 0.05
+
+paired_test <- t.test(
+  sleep_analysis$nrem_minutes,
+  sleep_analysis$rem_minutes,
+  paired = TRUE,
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+
+paired_test
+```
+
+```{r test-results-table}
+test_results <- data.frame(
+  N = nrow(sleep_analysis),
+  Mean_NREM_minutes = mean(sleep_analysis$nrem_minutes),
+  Mean_REM_minutes = mean(sleep_analysis$rem_minutes),
+  Mean_difference_minutes = mean(sleep_analysis$difference),
+  t_statistic = unname(paired_test$statistic),
+  Degrees_of_freedom = unname(paired_test$parameter),
+  P_value = paired_test$p.value,
+  CI_95_lower = paired_test$conf.int[1],
+  CI_95_upper = paired_test$conf.int[2]
+)
+
+knitr::kable(
+  test_results,
+  digits = 4,
+  row.names = FALSE,
+  caption = "Results of the paired-samples t-test"
+)
+```
+
+## 3.5 Decision and Interpretation
+
+```{r decision}
+if (paired_test$p.value < alpha) {
+  cat(
+    "Since the p-value is below 0.05, we reject the null hypothesis. ",
+    "The data provide statistically significant evidence that mean NREM ",
+    "duration differs from mean REM duration in the selected recordings."
+  )
+} else {
+  cat(
+    "Since the p-value is not below 0.05, we fail to reject the null hypothesis. ",
+    "The data do not provide sufficient statistical evidence that mean NREM ",
+    "duration differs from mean REM duration in the selected recordings."
+  )
+}
+```
+
+The estimated mean paired difference and its 95% confidence interval describe the direction and magnitude of the difference in minutes. A positive difference indicates that NREM duration is greater than REM duration on average. Statistical significance should be distinguished from practical importance: the size of the estimated difference is also relevant when interpreting the result.
+
+The conclusion applies to the selected Sleep-EDF recordings and does not establish a causal relationship. The analysis also uses one selected recording per participant, so it does not describe night-to-night variation within participants.
