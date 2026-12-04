@@ -373,3 +373,127 @@ if (paired_test$p.value < alpha) {
 The estimated mean paired difference and its 95% confidence interval describe the direction and magnitude of the difference in minutes. A positive difference indicates that NREM duration is greater than REM duration on average. Statistical significance should be distinguished from practical importance: the size of the estimated difference is also relevant when interpreting the result.
 
 The conclusion applies to the selected Sleep-EDF recordings and does not establish a causal relationship. The analysis also uses one selected recording per participant, so it does not describe night-to-night variation within participants.
+
+
+# 4. Part II: Linear Regression Analysis
+
+## 4.3 Extension to Multiple Linear Regression
+
+The multiple model is
+
+$$
+\text{rem\_minutes} = \beta_0 + \beta_1\,\text{nrem\_minutes} + \beta_2\,\text{n3\_minutes} + \beta_3\,\text{wake\_minutes} + \varepsilon .
+$$
+```{r mlr}
+mlr <- lm(rem_minutes ~ nrem_minutes + n3_minutes + wake_minutes,
+          data = sleep_analysis)
+mlr_sum <- summary(mlr)
+mlr_sum
+round(confint(mlr, level = 0.95), 3)
+```
+
+**Interpretation of the coefficients** (each holding the other predictors fixed):
+
+- `nrem_minutes`: `r sprintf("%.3f", coef(mlr)["nrem_minutes"])` REM minutes per additional minute of NREM sleep.
+- `n3_minutes`: `r sprintf("%.3f", coef(mlr)["n3_minutes"])` REM minutes per additional minute of N3 sleep.
+- `wake_minutes`: `r sprintf("%.4f", coef(mlr)["wake_minutes"])` REM minutes per additional minute awake.
+- Intercept (`r sprintf("%.1f", coef(mlr)["(Intercept)"])`): the predicted REM duration when all three predictors equal 0; this is outside the data and not meaningful.
+
+Because `nrem_minutes` already includes N3 time, the coefficient of `n3_minutes` compares recordings with the same total NREM time but more N3 (and therefore less N1/N2/N4).
+
+**Overall F-test and individual t-tests.** The overall test is \(H_0: \beta_1 = \beta_2 = \beta_3 = 0\) versus \(H_1:\) at least one \(\beta_j \ne 0\), at \(\alpha = 0.05\).
+
+```{r mlr-ftest}
+fstat <- mlr_sum$fstatistic
+f_pvalue <- pf(fstat[1], fstat[2], fstat[3], lower.tail = FALSE)
+
+cat(sprintf(
+  "F(%d, %d) = %.3f, p-value = %.4f\n",
+  fstat[2], fstat[3], fstat[1], f_pvalue
+))
+
+knitr::kable(
+  round(mlr_sum$coefficients, 4),
+  caption = "Individual t-tests of H0: beta_j = 0, given the other predictors"
+)
+
+if (f_pvalue < alpha) {
+  cat("The overall F-test is significant at the 5% level: at least one predictor is linearly related to REM duration.")
+} else {
+  cat("The overall F-test is not significant at the 5% level: the data do not provide sufficient evidence that the predictors, taken together, are linearly related to REM duration.")
+}
+```
+
+**Comparison with the simple model.**
+**Multicollinearity.** Variance inflation factors are computed from the regression of each predictor on the others.
+
+```{r vif}
+X <- model.matrix(mlr)[, -1]
+vif_values <- sapply(seq_len(ncol(X)), function(j) {
+  1 / (1 - summary(lm(X[, j] ~ X[, -j]))$r.squared)
+})
+names(vif_values) <- colnames(X)
+round(vif_values, 2)
+```
+
+Values close to 1 indicate that the predictors do not strongly overlap; values above about 5 would indicate unstable coefficient estimates.
+
+**Prediction.** A realistic recording with 340 minutes of NREM sleep, 25 minutes of N3 sleep, and 80 minutes awake lies inside the observed range of all three predictors:
+
+```{r prediction}
+sapply(sleep_analysis[c("nrem_minutes", "n3_minutes", "wake_minutes")], range)
+
+new_recording <- data.frame(
+  nrem_minutes = 340,
+  n3_minutes = 25,
+  wake_minutes = 80
+)
+
+predict(mlr, newdata = new_recording, interval = "confidence", level = 0.95)
+predict(mlr, newdata = new_recording, interval = "prediction", level = 0.95)
+```
+
+The confidence interval estimates the mean REM duration of all recordings with these values. The wider prediction interval gives the range for one new recording.
+
+## 4.4 Model Diagnostics and Assumption Checks
+
+The assumptions of the final (multiple) model are checked with the standard diagnostic plots.
+
+```{r diagnostics, fig.width=9, fig.height=8}
+par(mfrow = c(2, 2))
+plot(mlr, which = 1)  # Residuals vs Fitted: linearity, constant variance
+plot(mlr, which = 2)  # Normal Q-Q: normality of residuals
+plot(mlr, which = 3)  # Scale-Location: constant variance
+plot(mlr, which = 5)  # Residuals vs Leverage with Cook's distance
+par(mfrow = c(1, 1))
+```
+
+```{r diagnostic-numbers}
+shapiro.test(residuals(mlr))
+
+cooks_d <- cooks.distance(mlr)
+cat("Largest Cook's distance:", round(max(cooks_d), 3),
+    "(recording", sleep_analysis$recording_id[which.max(cooks_d)], ")\n")
+cat("Observations with Cook's distance above 4/n:",
+    sum(cooks_d > 4 / nrow(sleep_analysis)), "\n")
+```
+
+- **Linearity and constant variance.** Look for a patternless horizontal band in the Residuals vs Fitted and Scale-Location plots; a curve or a funnel shape would indicate a problem.
+- **Normality.** Points should follow the line in the Normal Q-Q plot. The Shapiro-Wilk test p-value above supports this when it is above 0.05, and the sample size (n = 78) makes the t-tests fairly robust to mild departures.
+- **Influence.** A Cook's distance close to 1 would indicate a single observation with a strong influence on the fit; values well below 0.5 suggest no single observation drives the result.
+
+As a check of sensitivity to skewness in the response, the model is refitted with a logarithmic transformation of REM duration (all REM durations are positive):
+
+```{r log-remedy}
+mlr_log <- lm(log(rem_minutes) ~ nrem_minutes + n3_minutes + wake_minutes,
+              data = sleep_analysis)
+
+c(
+  Shapiro_p_original = shapiro.test(residuals(mlr))$p.value,
+  Shapiro_p_log      = shapiro.test(residuals(mlr_log))$p.value,
+  Adj_R2_original    = mlr_sum$adj.r.squared,
+  Adj_R2_log         = summary(mlr_log)$adj.r.squared
+)
+```
+
+
