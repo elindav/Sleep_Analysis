@@ -374,6 +374,174 @@ The estimated mean paired difference and its 95% confidence interval describe th
 
 The conclusion applies to the selected Sleep-EDF recordings and does not establish a causal relationship. The analysis also uses one selected recording per participant, so it does not describe night-to-night variation within participants.
 
+## 3.6 Second Hypothesis Test: N2 and N3 Sleep Duration
+
+### Research Question and Hypotheses
+
+**Research question.** For the selected recording of each participant, does the mean N2 sleep duration differ from the mean N3 sleep duration?
+
+Because `n2_minutes` and `n3_minutes` are both measured in minutes during the same overnight recording for each participant in `sleep_analysis` ($n = 78$ unique participants), the observations are naturally paired. Let $D_2$ denote the within-recording difference between N2 and N3 sleep duration:
+
+$$
+D_2 = \text{N2 duration} - \text{N3 duration}
+$$
+
+We test the two-sided hypotheses at significance level $\alpha = 0.05$:
+
+$$
+H_0: \mu_{D_2} = 0 \qquad \text{versus} \qquad H_1: \mu_{D_2} \neq 0
+$$
+
+### Descriptive Statistics
+
+```{r ht2-descriptives}
+sleep_analysis$diff_n2_n3 <- with(
+  sleep_analysis,
+  n2_minutes - n3_minutes
+)
+
+desc_n2_n3 <- data.frame(
+  Variable = c("N2 duration (minutes)", "N3 duration (minutes)", "N2 - N3 difference (minutes)"),
+  N = nrow(sleep_analysis),
+  Mean = c(
+    mean(sleep_analysis$n2_minutes),
+    mean(sleep_analysis$n3_minutes),
+    mean(sleep_analysis$diff_n2_n3)
+  ),
+  SD = c(
+    sd(sleep_analysis$n2_minutes),
+    sd(sleep_analysis$n3_minutes),
+    sd(sleep_analysis$diff_n2_n3)
+  ),
+  Median = c(
+    median(sleep_analysis$n2_minutes),
+    median(sleep_analysis$n3_minutes),
+    median(sleep_analysis$diff_n2_n3)
+  ),
+  Minimum = c(
+    min(sleep_analysis$n2_minutes),
+    min(sleep_analysis$n3_minutes),
+    min(sleep_analysis$diff_n2_n3)
+  ),
+  Maximum = c(
+    max(sleep_analysis$n2_minutes),
+    max(sleep_analysis$n3_minutes),
+    max(sleep_analysis$diff_n2_n3)
+  )
+)
+
+knitr::kable(
+  desc_n2_n3,
+  digits = 2,
+  row.names = FALSE,
+  caption = "Descriptive statistics for N2 and N3 sleep durations and their paired difference"
+)
+```
+
+### Assumptions and Diagnostic Checks
+
+The paired-samples $t$-test relies on three conditions:
+1. **Paired observations:** `n2_minutes` and `n3_minutes` come from the same sleep recording.
+2. **Independence across pairs:** `sleep_analysis` retains one recording per participant ($n = 78$), preventing repeated recordings from the same individual from being treated as independent.
+3. **Approximate normality of paired differences:** With $n = 78$, the Central Limit Theorem provides strong robustness against mild skewness, which we verify visually using a histogram and Normal Q-Q plot of `diff_n2_n3`, along with a stage comparison boxplot.
+
+```{r ht2-diagnostics, fig.width=9, fig.height=4}
+par(mfrow = c(1, 2))
+
+hist(
+  sleep_analysis$diff_n2_n3,
+  breaks = 12,
+  col = "lightgray",
+  border = "white",
+  main = "Distribution of N2 - N3 Differences",
+  xlab = "N2 - N3 duration (minutes)"
+)
+abline(v = mean(sleep_analysis$diff_n2_n3), col = "firebrick", lwd = 2, lty = 2)
+
+qqnorm(
+  sleep_analysis$diff_n2_n3,
+  main = "Normal Q-Q Plot of N2 - N3 Differences",
+  pch = 19,
+  col = rgb(0.2, 0.2, 0.2, 0.7)
+)
+qqline(sleep_analysis$diff_n2_n3, col = "firebrick", lwd = 2)
+
+par(mfrow = c(1, 1))
+```
+
+```{r ht2-boxplot, fig.width=6, fig.height=4}
+boxplot(
+  sleep_analysis$n2_minutes,
+  sleep_analysis$n3_minutes,
+  names = c("N2 Sleep", "N3 Sleep"),
+  ylab = "Duration (minutes)",
+  main = "Comparison of N2 and N3 Sleep Durations (n = 78)",
+  col = c(rgb(0.2, 0.4, 0.7, 0.5), rgb(0.8, 0.3, 0.3, 0.5))
+)
+```
+
+### Test Execution and Results
+
+```{r ht2-test}
+paired_test_n2_n3 <- t.test(
+  sleep_analysis$n2_minutes,
+  sleep_analysis$n3_minutes,
+  paired = TRUE,
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+
+paired_test_n2_n3
+
+ht2_results <- data.frame(
+  N = nrow(sleep_analysis),
+  Mean_N2_min = mean(sleep_analysis$n2_minutes),
+  Mean_N3_min = mean(sleep_analysis$n3_minutes),
+  Mean_Diff_min = unname(paired_test_n2_n3$estimate),
+  t_statistic = unname(paired_test_n2_n3$statistic),
+  df = unname(paired_test_n2_n3$parameter),
+  p_value = format.pval(paired_test_n2_n3$p.value, digits = 4, eps = 0.0001),
+  CI_95_Lower = paired_test_n2_n3$conf.int[1], CI_95_Upper = paired_test_n2_n3$conf.int[2]
+)
+
+knitr::kable(
+  ht2_results,
+  digits = 4,
+  row.names = FALSE,
+  caption = "Results of the paired-samples t-test comparing N2 and N3 sleep duration"
+)
+```
+
+### Decision and Interpretation
+
+```{r ht2-decision, echo=FALSE, results='asis'}
+t_stat_val <- round(unname(paired_test_n2_n3$statistic), 3)
+df_val <- unname(paired_test_n2_n3$parameter)
+p_val_str <- format.pval(paired_test_n2_n3$p.value, digits = 4, eps = 0.0001)
+mean_diff_val <- round(unname(paired_test_n2_n3$estimate), 2)
+ci_lo_val <- round(paired_test_n2_n3$conf.int[1], 2)
+ci_hi_val <- round(paired_test_n2_n3$conf.int[2], 2)
+
+if (paired_test_n2_n3$p.value < 0.05) {
+  cat(paste0(
+    "At the alpha = 0.05 significance level (t(", df_val, ") = ", t_stat_val,
+    ", p = ", p_val_str, "), we **reject H0**. There is statistically significant ",
+    "evidence that mean N2 sleep duration differs from mean N3 sleep duration in ",
+    "the selected participant recordings. Specifically, N2 sleep duration is ",
+    "substantially longer than N3 sleep duration on average (mean difference = ",
+    mean_diff_val, " minutes, 95% CI: [", ci_lo_val, ", ", ci_hi_val, "] minutes)."
+  ))
+} else {
+  cat(paste0(
+    "At the alpha = 0.05 significance level (t(", df_val, ") = ", t_stat_val,
+    ", p = ", p_val_str, "), we **fail to reject H0**. The data do not provide ",
+    "statistically significant evidence that mean N2 sleep duration differs from ",
+    "mean N3 sleep duration."
+  ))
+}
+```
+
+In practical terms, healthy adult sleep architecture spends considerably more time in lighter stage N2 sleep than in deep slow-wave stage N3 sleep, so the large positive difference reflects both statistical significance and clear physiological magnitude. Because this analysis is observational and uses one selected recording per participant, it describes participant-level differences across the selected nights rather than causal effects or night-to-night variability.
 
 # 4. Part II: Linear Regression Analysis
 
@@ -562,14 +730,13 @@ at significance level $\alpha = 0.05$.
 
 - **Test statistic and $p$-value:** The slope $t$-statistic is $t(`r df_res`) = `r round(t_b1_hat, 3)`$ with a two-sided $p$-value of $`r format.pval(p_b1_hat, digits = 4, eps = 0.0001)`$.
 - **95% confidence interval:** The 95% confidence interval for $\beta_1$ is $[`r round(ci95_lo, 4)`,\ `r round(ci95_hi, 4)`]$ minutes of REM sleep per additional minute of NREM sleep.
-
 - **Statistical decision and scope:** `r if (p_b1_hat < 0.05) "Because p < 0.05 (and the 95% confidence interval does not contain 0), we reject H0 and conclude there is statistically significant evidence of a linear relationship between NREM duration and REM duration." else "Because p >= 0.05 (and the 95% confidence interval includes 0), we fail to reject H0: the data do not provide statistically significant evidence of a linear relationship between nrem_minutes and rem_minutes in these selected recordings."` Because these recordings are observational and only one recording per participant is analyzed here, this result neither proves causality nor captures night-to-night within-person changes across multiple nights.
 
 ### Model Fit Summaries ($R^2$ and Residual Standard Error)
 
 - **Coefficient of determination ($R^2 = `r round(r2_val, 4)`$, Adjusted $R^2 = `r round(adj_r2_val, 4)`$):** Only `r round(r2_val * 100, 2)`% of the total sample variation in `rem_minutes` is accounted for by `nrem_minutes` in this simple linear model. The remaining `r round((1 - r2_val) * 100, 2)`% of variation is due to other factors—such as individual differences in sleep architecture, sleep fragmentation/awakenings, REM timing, or unmeasured night characteristics—motivating the multiple linear regression models that follow.
 - **Residual standard error ($s_e = `r round(se_model, 2)`$ minutes):** The residual standard error is `r round(se_model, 2)` minutes on `r df_res` degrees of freedom, meaning that typical vertical deviations (residuals) of observed REM durations around the fitted regression line are on the order of `r round(se_model, 2)` minutes.
-  
+
 ## 4.3 Extension to Multiple Linear Regression
 
 The multiple model is
