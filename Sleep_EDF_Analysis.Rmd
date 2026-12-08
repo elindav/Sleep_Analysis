@@ -737,6 +737,7 @@ at significance level $\alpha = 0.05$.
 - **Coefficient of determination ($R^2 = `r round(r2_val, 4)`$, Adjusted $R^2 = `r round(adj_r2_val, 4)`$):** Only `r round(r2_val * 100, 2)`% of the total sample variation in `rem_minutes` is accounted for by `nrem_minutes` in this simple linear model. The remaining `r round((1 - r2_val) * 100, 2)`% of variation is due to other factors—such as individual differences in sleep architecture, sleep fragmentation/awakenings, REM timing, or unmeasured night characteristics—motivating the multiple linear regression models that follow.
 - **Residual standard error ($s_e = `r round(se_model, 2)`$ minutes):** The residual standard error is `r round(se_model, 2)` minutes on `r df_res` degrees of freedom, meaning that typical vertical deviations (residuals) of observed REM durations around the fitted regression line are on the order of `r round(se_model, 2)` minutes.
 
+
 ## 4.3 Extension to Multiple Linear Regression
 
 The multiple model is
@@ -784,7 +785,33 @@ if (f_pvalue < alpha) {
 }
 ```
 
-**Comparison with the simple model.**
+### Comparison with the simple model
+
+```{r model-comparison}
+slr_sum <- summary(slr_model)
+mlr_sum <- summary(mlr)
+
+comparison <- data.frame(
+  Model    = c("Simple (NREM only)", "Multiple (NREM + N3 + Wake)"),
+  R2       = c(slr_sum$r.squared,     mlr_sum$r.squared),
+  Adj_R2   = c(slr_sum$adj.r.squared, mlr_sum$adj.r.squared),
+  Resid_SE = c(slr_sum$sigma,         mlr_sum$sigma)
+)
+knitr::kable(comparison, digits = 4, row.names = FALSE,
+             caption = "Simple versus multiple regression: fit comparison")
+
+anova(slr_model, mlr)
+```
+
+$R^2$ never decreases when predictors are added, so the comparison relies on
+adjusted $R^2$ and the residual standard error $s_e$ (smaller is better).
+Adjusted $R^2$ rises only from $-0.010$ to $0.016$ and $s_e$ falls only from
+32.72 to 32.30 minutes. The partial $F$-test confirms that the two added
+predictors do not significantly improve the simple model
+($F(2, 74) = 2.00$, $p = 0.143$). The multiple model is therefore marginally
+better on paper, but neither model explains REM duration in any useful way.
+
+
 **Multicollinearity.** Variance inflation factors are computed from the regression of each predictor on the others.
 
 ```{r vif}
@@ -837,10 +864,26 @@ cat("Largest Cook's distance:", round(max(cooks_d), 3),
 cat("Observations with Cook's distance above 4/n:",
     sum(cooks_d > 4 / nrow(sleep_analysis)), "\n")
 ```
+**Linearity and constant variance.** The Residuals vs. Fitted plot shows a
+patternless cloud around zero with a nearly flat smoother, so there is no sign
+of curvature. The Scale-Location plot is roughly flat, with a very slight
+increase in spread at the largest fitted values, which is not a clear funnel
+shape. Linearity and constant variance appear reasonably satisfied.
 
-- **Linearity and constant variance.** Look for a patternless horizontal band in the Residuals vs Fitted and Scale-Location plots; a curve or a funnel shape would indicate a problem.
-- **Normality.** Points should follow the line in the Normal Q-Q plot. The Shapiro-Wilk test p-value above supports this when it is above 0.05, and the sample size (n = 78) makes the t-tests fairly robust to mild departures.
-- **Influence.** A Cook's distance close to 1 would indicate a single observation with a strong influence on the fit; values well below 0.5 suggest no single observation drives the result.
+**Normality.** Most points follow the line in the Normal Q-Q plot. The upper
+tail bends away slightly because of two recordings with unusually long REM
+sleep (observations 118 and 64, standardized residuals of about 3.6 and 2.3),
+so the residuals are mildly right-skewed. The Shapiro-Wilk test does not
+reject normality ($W = 0.978$, $p = 0.197$), and with $n = 78$ the $t$- and
+$F$-tests are fairly robust to this kind of mild skewness.
+
+**Influence.** The largest Cook's distance is 0.226 (recording SC4611EG),
+well below 0.5, and six observations exceed the rule-of-thumb cutoff $4/n$ but
+none comes close to 1. The few points with the highest leverage (about 0.22 to
+0.24) lie close to zero residual, so they pull little on the fit. No single
+recording drives the results.
+
+
 
 As a check of sensitivity to skewness in the response, the model is refitted with a logarithmic transformation of REM duration (all REM durations are positive):
 
@@ -855,5 +898,106 @@ c(
   Adj_R2_log         = summary(mlr_log)$adj.r.squared
 )
 ```
+
+**Remedy check.** Refitting with $\log(\text{REM})$ did *not* help: the
+Shapiro-Wilk $p$-value of the residuals fell from 0.196 to 0.0004 and adjusted
+$R^2$ moved only from 0.016 to 0.020. The log transformation makes the
+residuals less normal, so the original minutes scale is kept for the final
+model.
+
+
+# 5. Conclusions and Limitations
+
+## 5.1 Answers to the research questions
+
+**Part I: hypothesis tests (paired $t$-tests, $n = 78$ participants, $\alpha = 0.05$).**
+
+- *NREM vs. REM duration.* Mean NREM sleep (344.6 min) was far longer than mean
+  REM sleep (81.1 min). The mean paired difference is 263.5 minutes
+  (95% CI: 248.1 to 278.8; $t(77) = 34.17$, $p < 0.001$), so we reject
+  $H_0: \mu_D = 0$. REM makes up only about 19% of the combined NREM and REM
+  time, so the difference is practically large as well as statistically
+  significant.
+- *N2 vs. N3 duration.* Mean N2 sleep (233.1 min) exceeded mean N3 sleep
+  (28.1 min) by 205.0 minutes (95% CI: 188.2 to 221.7; $t(77) = 24.33$,
+  $p < 0.001$), so we reject $H_0: \mu_{D_2} = 0$. Light N2 sleep lasts roughly
+  eight times as long as deep N3 sleep in these recordings.
+
+**Part II: linear regression (response: REM duration in minutes).**
+
+- *Simple regression on NREM duration.* The slope is 0.031 REM minutes per
+  NREM minute (95% CI: $-0.090$ to $0.151$; $t(76) = 0.51$, $p = 0.612$).
+  We fail to reject $H_0: \beta_1 = 0$: there is no evidence of a linear
+  association between NREM and REM duration. The interval is compatible with
+  no effect and with only small effects in either direction.
+- *Multiple regression (NREM, N3, wake minutes).* The overall $F$-test is not
+  significant ($F(3, 74) = 1.42$, $p = 0.244$), and no individual predictor is
+  significant at 5%. N3 duration comes closest: each extra N3 minute is
+  associated with 0.283 more REM minutes, holding NREM and wake time fixed
+  (95% CI: $-0.011$ to $0.576$; $p = 0.059$). Because this is borderline and
+  one of several coefficients examined, it is a hint worth checking in other
+  data, not a finding. The partial $F$-test also shows no significant gain over
+  the simple model ($p = 0.143$).
+- *Prediction.* For a recording with 340 min of NREM, 25 min of N3 and 80 min
+  awake (all inside the observed ranges), the model predicts 80.4 minutes of
+  REM. The 95% confidence interval for the mean is 72.4 to 88.4 minutes, but
+  the 95% prediction interval for a single recording is 15.6 to 145.3 minutes.
+  This is almost the whole observed REM range, which shows how little the
+  predictors tell us about an individual night.
+
+## 5.2 Model fit and assumptions
+
+The regression models explain very little of the variation in REM duration.
+The simple model has $R^2 = 0.3\%$ (adjusted $R^2 = -1.0\%$,
+$s_e = 32.72$ min), and the multiple model has $R^2 = 5.4\%$
+(adjusted $R^2 = 1.6\%$, $s_e = 32.30$ min). More than 94% of the variation is
+left unexplained, and the added predictors reduce the typical prediction error
+by only about 0.4 minutes. The multiple model is the better of the two, but
+only marginally, and it should not be used for practical prediction.
+
+The diagnostics show no serious violations. Residuals are centred with
+roughly constant spread, the Q-Q plot is close to a straight line apart from
+two long-REM recordings in the upper tail (Shapiro-Wilk $p = 0.197$), and the
+largest Cook's distance is 0.226, so no recording is unduly influential.
+Variance inflation factors are all about 1.0 to 1.1, so multicollinearity is
+not a problem in the numerical sense. A logarithmic transformation of REM
+duration did not improve the fit (it made normality worse), so the original
+scale was kept. Since the assumptions hold reasonably well, the non-significant
+results reflect a genuinely weak linear relationship in these data, not a
+failure of the model.
+
+## 5.3 Limitations
+
+- **Observational data, no causation.** The Sleep-EDF recordings are
+  observational. The tests and the regression show differences and
+  associations only. A slope does not mean that adding NREM or N3 minutes
+  would change REM sleep.
+- **Selected recording and sample.** One recording per participant (the first
+  in sorted recording-ID order) was used to keep observations independent. The
+  results therefore describe the selected night, not night-to-night variation,
+  and they apply only to the participants of the Sleep-Cassette study, not to
+  the general population. A different choice of night could change the
+  estimates.
+- **Omitted variables.** Age, sex, sleep-window length, and
+  sleep-fragmentation measures are not in the summary file but are known to
+  affect sleep architecture. Their absence is the most likely reason the
+  models explain so little. Stage durations in minutes also depend on how long
+  the participant slept, so models using proportions (for example REM percent
+  of scored time) might behave differently.
+- **Overlapping variables.** NREM duration is the sum of N1 to N4, so
+  `n3_minutes` is a component of `nrem_minutes`. The N3 coefficient therefore
+  compares recordings with the same total NREM time but a different mix of
+  stages. The same structure makes the NREM vs. REM test less informative than
+  it looks, because the NREM total adds up four stages and is expected to be
+  longer than the single REM stage.
+- **Outlying values.** `wake_minutes` ranges up to 890 minutes, far above the
+  typical recording, and a few recordings have very long REM sleep. They did
+  not distort the fit according to the influence diagnostics, but they widen
+  the prediction intervals.
+- **Multiple testing and sample size.** Two hypothesis tests and several
+  coefficient tests were run without adjusting $\alpha$. With $n = 78$ the
+  regression has limited power to detect small effects, so "no significant
+  relationship" does not prove that no relationship exists.
+
 
 
