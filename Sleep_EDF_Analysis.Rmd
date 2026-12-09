@@ -740,13 +740,29 @@ at significance level $\alpha = 0.05$.
 
 ## 4.3 Extension to Multiple Linear Regression
 
+We use the following predictors:
+
+- `nrem_minutes`: total NREM duration (N1 + N2 + N3 + N4), the primary predictor from the simple model;
+- `wake_minutes`: time awake within the sleep window (not part of NREM);
+- `sleep_start_min`: the time at which the scored sleep window starts, in minutes after the recording began (a timing variable, not a duration).
+
+```{r mlr-data}
+# sleep_analysis already contains all columns of the summary file
+sleep_analysis$sleep_start_min <-
+  sleep_analysis$sleep_window_start_seconds_from_recording_start / 60
+
+summary(sleep_analysis[c("rem_minutes", "nrem_minutes",
+                         "wake_minutes", "sleep_start_min")])
+```
+
 The multiple model is
 
 $$
-\text{rem\_minutes} = \beta_0 + \beta_1\,\text{nrem\_minutes} + \beta_2\,\text{n3\_minutes} + \beta_3\,\text{wake\_minutes} + \varepsilon .
+\text{rem_minutes} = \beta_0 + \beta_1\,\text{nrem_minutes} +
+\beta_2\,\text{wake_minutes} + \beta_3\,\text{sleep_start_min} + \varepsilon
 $$
 ```{r mlr}
-mlr <- lm(rem_minutes ~ nrem_minutes + n3_minutes + wake_minutes,
+mlr <- lm(rem_minutes ~ nrem_minutes + wake_minutes + sleep_start_min,
           data = sleep_analysis)
 mlr_sum <- summary(mlr)
 mlr_sum
@@ -755,23 +771,27 @@ round(confint(mlr, level = 0.95), 3)
 
 **Interpretation of the coefficients** (each holding the other predictors fixed):
 
-- `nrem_minutes`: `r sprintf("%.3f", coef(mlr)["nrem_minutes"])` REM minutes per additional minute of NREM sleep.
-- `n3_minutes`: `r sprintf("%.3f", coef(mlr)["n3_minutes"])` REM minutes per additional minute of N3 sleep.
-- `wake_minutes`: `r sprintf("%.4f", coef(mlr)["wake_minutes"])` REM minutes per additional minute awake.
-- Intercept (`r sprintf("%.1f", coef(mlr)["(Intercept)"])`): the predicted REM duration when all three predictors equal 0; this is outside the data and not meaningful.
+- `nrem_minutes`: each additional minute of NREM sleep is associated with
+  `r round(coef(mlr)["nrem_minutes"], 3)` additional minutes of REM sleep.
+- `wake_minutes`: each additional minute awake is associated with a change of
+  `r round(coef(mlr)["wake_minutes"], 3)` minutes of REM sleep.
+- `sleep_start_min`: each additional minute of delay before the sleep window
+  starts is associated with a change of
+  `r round(coef(mlr)["sleep_start_min"], 3)` minutes of REM sleep
+  (equivalently `r round(60 * coef(mlr)["sleep_start_min"], 2)` minutes per hour).
+- Intercept (`r round(coef(mlr)["(Intercept)"], 1)`): the predicted REM duration when all three
+  predictors equal 0; this lies outside the observed data and is not meaningful.
 
-Because `nrem_minutes` already includes N3 time, the coefficient of `n3_minutes` compares recordings with the same total NREM time but more N3 (and therefore less N1/N2/N4).
-
-**Overall F-test and individual t-tests.** The overall test is \(H_0: \beta_1 = \beta_2 = \beta_3 = 0\) versus \(H_1:\) at least one \(\beta_j \ne 0\), at \(\alpha = 0.05\).
+**Overall F-test and individual t-tests.** The overall test is
+$H_0: \beta_1 = \beta_2 = \beta_3 = 0$ versus $H_1:$ at least one
+$\beta_j \ne 0$, at $\alpha = 0.05$.
 
 ```{r mlr-ftest}
+alpha <- 0.05
 fstat <- mlr_sum$fstatistic
 f_pvalue <- pf(fstat[1], fstat[2], fstat[3], lower.tail = FALSE)
-
-cat(sprintf(
-  "F(%d, %d) = %.3f, p-value = %.4f\n",
-  fstat[2], fstat[3], fstat[1], f_pvalue
-))
+cat(sprintf("F(%d, %d) = %.3f, p-value = %.4f\n",
+            fstat[2], fstat[3], fstat[1], f_pvalue))
 
 knitr::kable(
   round(mlr_sum$coefficients, 4),
@@ -783,16 +803,23 @@ if (f_pvalue < alpha) {
 } else {
   cat("The overall F-test is not significant at the 5% level: the data do not provide sufficient evidence that the predictors, taken together, are linearly related to REM duration.")
 }
+
+p_j <- mlr_sum$coefficients[-1, "Pr(>|t|)"]
+if (any(p_j < alpha)) {
+  cat("\n\nSignificant individual predictors at the 5% level:",
+      paste(names(p_j)[p_j < alpha], collapse = ", "))
+} else {
+  cat("\n\nNo individual predictor is significant at the 5% level.")
+}
 ```
 
 ### Comparison with the simple model
 
 ```{r model-comparison}
 slr_sum <- summary(slr_model)
-mlr_sum <- summary(mlr)
 
 comparison <- data.frame(
-  Model    = c("Simple (NREM only)", "Multiple (NREM + N3 + Wake)"),
+  Model    = c("Simple (NREM only)", "Multiple (NREM + Wake + Sleep start)"),
   R2       = c(slr_sum$r.squared,     mlr_sum$r.squared),
   Adj_R2   = c(slr_sum$adj.r.squared, mlr_sum$adj.r.squared),
   Resid_SE = c(slr_sum$sigma,         mlr_sum$sigma)
@@ -800,19 +827,19 @@ comparison <- data.frame(
 knitr::kable(comparison, digits = 4, row.names = FALSE,
              caption = "Simple versus multiple regression: fit comparison")
 
-anova(slr_model, mlr)
+anova(slr_model, mlr)   # do the added predictors jointly improve the simple model?
 ```
 
 $R^2$ never decreases when predictors are added, so the comparison relies on
-adjusted $R^2$ and the residual standard error $s_e$ (smaller is better).
-Adjusted $R^2$ rises only from $-0.010$ to $0.016$ and $s_e$ falls only from
-32.72 to 32.30 minutes. The partial $F$-test confirms that the two added
-predictors do not significantly improve the simple model
-($F(2, 74) = 2.00$, $p = 0.143$). The multiple model is therefore marginally
-better on paper, but neither model explains REM duration in any useful way.
+adjusted $R^2$ (larger is better) and the residual standard error $s_e$
+(smaller is better). The multiple model has adjusted $R^2 = 0.0103$ and $s_e = 32.40$ minutes,
+compared with $-0.0097$ and $32.72$ minutes for the simple model. The partial
+$F$-test shows that the two added predictors do not significantly improve the
+simple model ($F(2, 74) = 1.77$, $p = 0.178$), so the multiple model is only
+marginally better.
 
-
-**Multicollinearity.** Variance inflation factors are computed from the regression of each predictor on the others.
+**Multicollinearity.** Variance inflation factors are computed from the
+regression of each predictor on the others; because no predictor is a component of another, they are expected to be low.
 
 ```{r vif}
 X <- model.matrix(mlr)[, -1]
@@ -821,41 +848,55 @@ vif_values <- sapply(seq_len(ncol(X)), function(j) {
 })
 names(vif_values) <- colnames(X)
 round(vif_values, 2)
+
+round(cor(sleep_analysis[c("nrem_minutes", "wake_minutes", "sleep_start_min")]), 2)
 ```
 
-Values close to 1 indicate that the predictors do not strongly overlap; values above about 5 would indicate unstable coefficient estimates.
+All three VIFs (1.09, 1.77, 1.85) are well below the warning level of about 5.
+The only sizeable correlation is between wake time and sleep-start time
+($r = -0.66$): recordings whose sleep window starts later tend to contain less
+wake time. This is moderate and does not make the estimates unstable, but it
+shares information between the two predictors.
 
-**Prediction.** A realistic recording with 340 minutes of NREM sleep, 25 minutes of N3 sleep, and 80 minutes awake lies inside the observed range of all three predictors:
+**Prediction.** We predict REM duration for a recording with 340 minutes of
+NREM sleep and with the median wake time and the median sleep-start time of
+the sample. All three values lie inside the observed ranges.
 
 ```{r prediction}
-sapply(sleep_analysis[c("nrem_minutes", "n3_minutes", "wake_minutes")], range)
+sapply(sleep_analysis[c("nrem_minutes", "wake_minutes", "sleep_start_min")], range)
 
 new_recording <- data.frame(
-  nrem_minutes = 340,
-  n3_minutes = 25,
-  wake_minutes = 80
+  nrem_minutes    = 340,
+  wake_minutes    = median(sleep_analysis$wake_minutes),
+  sleep_start_min = median(sleep_analysis$sleep_start_min)
 )
+new_recording
 
 predict(mlr, newdata = new_recording, interval = "confidence", level = 0.95)
 predict(mlr, newdata = new_recording, interval = "prediction", level = 0.95)
 ```
 
-The confidence interval estimates the mean REM duration of all recordings with these values. The wider prediction interval gives the range for one new recording.
+For a recording with 340 minutes of NREM sleep and the median wake time (77.5
+min) and sleep-start time (442.8 min), the predicted REM duration is 81.6
+minutes. The confidence interval for the mean REM duration of such recordings
+is 73.7 to 89.6 minutes, whereas the prediction interval for one new recording
+is 16.6 to 146.7 minutes, almost the whole observed range of REM durations.
+
+
 
 ## 4.4 Model Diagnostics and Assumption Checks
 
-The assumptions of the final (multiple) model are checked with the standard diagnostic plots.
+The assumptions of the final (multiple) model are checked with the standard
+diagnostic plots.
 
-```{r diagnostics, fig.width=9, fig.height=8}
+```{r diagnostics, fig.height=7}
 par(mfrow = c(2, 2))
 plot(mlr, which = 1)  # Residuals vs Fitted: linearity, constant variance
 plot(mlr, which = 2)  # Normal Q-Q: normality of residuals
 plot(mlr, which = 3)  # Scale-Location: constant variance
 plot(mlr, which = 5)  # Residuals vs Leverage with Cook's distance
 par(mfrow = c(1, 1))
-```
 
-```{r diagnostic-numbers}
 shapiro.test(residuals(mlr))
 
 cooks_d <- cooks.distance(mlr)
@@ -864,33 +905,37 @@ cat("Largest Cook's distance:", round(max(cooks_d), 3),
 cat("Observations with Cook's distance above 4/n:",
     sum(cooks_d > 4 / nrow(sleep_analysis)), "\n")
 ```
-**Linearity and constant variance.** The Residuals vs. Fitted plot shows a
-patternless cloud around zero with a nearly flat smoother, so there is no sign
-of curvature. The Scale-Location plot is roughly flat, with a very slight
-increase in spread at the largest fitted values, which is not a clear funnel
-shape. Linearity and constant variance appear reasonably satisfied.
 
-**Normality.** Most points follow the line in the Normal Q-Q plot. The upper
-tail bends away slightly because of two recordings with unusually long REM
-sleep (observations 118 and 64, standardized residuals of about 3.6 and 2.3),
-so the residuals are mildly right-skewed. The Shapiro-Wilk test does not
-reject normality ($W = 0.978$, $p = 0.197$), and with $n = 78$ the $t$- and
-$F$-tests are fairly robust to this kind of mild skewness.
+**Linearity and constant variance.** The Residuals vs. Fitted plot is a
+patternless cloud around zero, and the smoother stays close to the zero line,
+so there is no sign of curvature. The Scale-Location plot is roughly flat,
+with slightly larger spread at the smallest fitted values and no funnel shape.
+Linearity and constant variance appear reasonably satisfied.
 
-**Influence.** The largest Cook's distance is 0.226 (recording SC4611EG),
-well below 0.5, and six observations exceed the rule-of-thumb cutoff $4/n$ but
-none comes close to 1. The few points with the highest leverage (about 0.22 to
-0.24) lie close to zero residual, so they pull little on the fit. No single
-recording drives the results.
+**Normality.** Most points follow the line in the Normal Q-Q plot. Observation
+118 (standardized residual of about 3.6) and, to a lesser degree, observation
+38 (about 2.3) leave the line in the upper tail, so the residuals are mildly
+right-skewed because of a few recordings with unusually long REM sleep. The
+Shapiro-Wilk test does not reject normality ($W = 0.977$, $p = 0.174$), and
+with $n = 78$ the $t$- and $F$-tests are fairly robust to this kind of mild
+skewness.
+
+**Influence.** The largest Cook's distance is 0.336 (recording SC4191EP),
+below the usual warning level of 0.5, and no point reaches the dashed Cook's
+distance contours in the Residuals vs. Leverage plot. Seven observations
+exceed the rule-of-thumb cutoff $4/n = 0.051$, but none is influential enough
+to drive the fit. The points with the highest leverage (about 0.20 to 0.22,
+unusual combinations of predictor values) have small residuals, except
+observation 38, which combines high leverage with a moderately large residual
+and appears to be the most influential point. No single recording changes the conclusions.
 
 
 
 As a check of sensitivity to skewness in the response, the model is refitted with a logarithmic transformation of REM duration (all REM durations are positive):
 
-```{r log-remedy}
-mlr_log <- lm(log(rem_minutes) ~ nrem_minutes + n3_minutes + wake_minutes,
+```{r log-check}
+mlr_log <- lm(log(rem_minutes) ~ nrem_minutes + wake_minutes + sleep_start_min,
               data = sleep_analysis)
-
 c(
   Shapiro_p_original = shapiro.test(residuals(mlr))$p.value,
   Shapiro_p_log      = shapiro.test(residuals(mlr_log))$p.value,
@@ -898,12 +943,16 @@ c(
   Adj_R2_log         = summary(mlr_log)$adj.r.squared
 )
 ```
-
-**Remedy check.** Refitting with $\log(\text{REM})$ did *not* help: the
-Shapiro-Wilk $p$-value of the residuals fell from 0.196 to 0.0004 and adjusted
-$R^2$ moved only from 0.016 to 0.020. The log transformation makes the
-residuals less normal, so the original minutes scale is kept for the final
-model.
+```{r remedy-text, results='asis'}
+sh_o <- shapiro.test(residuals(mlr))$p.value
+sh_l <- shapiro.test(residuals(mlr_log))$p.value
+if (sh_l > sh_o && sh_o < 0.05) {
+  cat(sprintf("**Remedy check.** The original residuals show some non-normality (Shapiro-Wilk p = %.3f), and the log transformation improves it (p = %.3f), so the log-scale model could be reported as a robustness check.", sh_o, sh_l))
+} else {
+  cat(sprintf("**Remedy check.** Refitting with log(REM) does not improve the residuals: the Shapiro-Wilk p-value is %.3f for the original model and %.3f for the log model, and adjusted R-squared changes from %.3f to %.3f. Because the original residuals already look acceptable, the original minutes scale is kept for the final model.",
+              sh_o, sh_l, mlr_sum$adj.r.squared, summary(mlr_log)$adj.r.squared))
+}
+```
 
 
 # 5. Conclusions and Limitations
@@ -925,79 +974,82 @@ model.
 
 **Part II: linear regression (response: REM duration in minutes).**
 
-- *Simple regression on NREM duration.* The slope is 0.031 REM minutes per
-  NREM minute (95% CI: $-0.090$ to $0.151$; $t(76) = 0.51$, $p = 0.612$).
-  We fail to reject $H_0: \beta_1 = 0$: there is no evidence of a linear
-  association between NREM and REM duration. The interval is compatible with
-  no effect and with only small effects in either direction.
-- *Multiple regression (NREM, N3, wake minutes).* The overall $F$-test is not
-  significant ($F(3, 74) = 1.42$, $p = 0.244$), and no individual predictor is
-  significant at 5%. N3 duration comes closest: each extra N3 minute is
-  associated with 0.283 more REM minutes, holding NREM and wake time fixed
-  (95% CI: $-0.011$ to $0.576$; $p = 0.059$). Because this is borderline and
-  one of several coefficients examined, it is a hint worth checking in other
-  data, not a finding. The partial $F$-test also shows no significant gain over
-  the simple model ($p = 0.143$).
-- *Prediction.* For a recording with 340 min of NREM, 25 min of N3 and 80 min
-  awake (all inside the observed ranges), the model predicts 80.4 minutes of
-  REM. The 95% confidence interval for the mean is 72.4 to 88.4 minutes, but
-  the 95% prediction interval for a single recording is 15.6 to 145.3 minutes.
-  This is almost the whole observed REM range, which shows how little the
-  predictors tell us about an individual night.
+- *Simple regression on NREM duration.* The slope is 0.031 REM minutes per NREM
+  minute (95% CI: $-0.090$ to $0.151$; $t(76) = 0.51$, $p = 0.612$). We fail to
+  reject $H_0: \beta_1 = 0$: there is no evidence of a linear association
+  between NREM and REM duration, and the interval is compatible with no effect
+  and with only small effects in either direction.
+- *Multiple regression (NREM, wake time, sleep-start time).* The overall
+  $F$-test is not significant ($F(3, 74) = 1.27$, $p = 0.292$), and no
+  individual predictor is significant at 5%. Holding the others fixed, each extra
+  NREM minute is associated with 0.014 more REM minutes (95% CI: $-0.110$ to
+  $0.138$; $p = 0.821$), each extra minute awake with 0.042 fewer REM minutes
+  (95% CI: $-0.094$ to $0.011$; $p = 0.118$), and each extra hour before the sleep
+  window starts with about 4.1 fewer REM minutes (95% CI for the slope per
+  minute: $-0.144$ to $0.007$; $p = 0.077$). Sleep-start time comes closest to
+  significance, but it is borderline, it is one of several coefficients
+  examined, and its interval contains zero, so it is a hint worth checking in
+  other data, not a finding. The partial $F$-test shows that the two added
+  predictors do not significantly improve the simple model
+  ($F(2, 74) = 1.77$, $p = 0.178$).
+- *Prediction.* For a recording with 340 min of NREM sleep and the median wake
+  time (77.5 min) and median sleep-start time (442.8 min), all inside the
+  observed ranges, the model predicts **81.6 minutes** of REM sleep. The 95%
+  confidence interval for the mean REM duration of such recordings is 73.7 to
+  89.6 minutes, but the 95% prediction interval for a single recording is 16.6
+  to 146.7 minutes, almost the whole observed REM range. The predictors tell us
+  very little about an individual night.
 
 ## 5.2 Model fit and assumptions
 
 The regression models explain very little of the variation in REM duration.
-The simple model has $R^2 = 0.3\%$ (adjusted $R^2 = -1.0\%$,
-$s_e = 32.72$ min), and the multiple model has $R^2 = 5.4\%$
-(adjusted $R^2 = 1.6\%$, $s_e = 32.30$ min). More than 94% of the variation is
-left unexplained, and the added predictors reduce the typical prediction error
-by only about 0.4 minutes. The multiple model is the better of the two, but
-only marginally, and it should not be used for practical prediction.
+The simple model has $R^2 = 0.3\%$ (adjusted $R^2 = -1.0\%$, $s_e = 32.72$
+min), and the multiple model has $R^2 = 4.9\%$ (adjusted $R^2 = 1.0\%$,
+$s_e = 32.40$ min). More than 95% of the variation is left unexplained, and
+adding two predictors lowers the typical prediction error by only about 0.3
+minutes. The multiple model is marginally better on paper, but it should not
+be used for practical prediction.
 
 The diagnostics show no serious violations. Residuals are centred with
 roughly constant spread, the Q-Q plot is close to a straight line apart from
-two long-REM recordings in the upper tail (Shapiro-Wilk $p = 0.197$), and the
-largest Cook's distance is 0.226, so no recording is unduly influential.
-Variance inflation factors are all about 1.0 to 1.1, so multicollinearity is
-not a problem in the numerical sense. A logarithmic transformation of REM
-duration did not improve the fit (it made normality worse), so the original
-scale was kept. Since the assumptions hold reasonably well, the non-significant
-results reflect a genuinely weak linear relationship in these data, not a
-failure of the model.
+a few long-REM recordings in the upper tail (Shapiro-Wilk $p = 0.174$), and the
+largest Cook's distance is 0.336, below 0.5, so no recording is unduly
+influential. Variance inflation factors (1.09, 1.77 and 1.85) are well below 5.
+Wake time and sleep-start time are moderately correlated ($r = -0.66$), which
+is one reason neither is individually significant, but it is not a numerical
+problem for the model. Since the assumptions hold reasonably well, the
+non-significant results reflect a genuinely weak linear relationship in these
+data, not a failure of the model.
 
 ## 5.3 Limitations
 
 - **Observational data, no causation.** The Sleep-EDF recordings are
-  observational. The tests and the regression show differences and
-  associations only. A slope does not mean that adding NREM or N3 minutes
-  would change REM sleep.
-- **Selected recording and sample.** One recording per participant (the first
-  in sorted recording-ID order) was used to keep observations independent. The
-  results therefore describe the selected night, not night-to-night variation,
-  and they apply only to the participants of the Sleep-Cassette study, not to
-  the general population. A different choice of night could change the
-  estimates.
-- **Omitted variables.** Age, sex, sleep-window length, and
-  sleep-fragmentation measures are not in the summary file but are known to
-  affect sleep architecture. Their absence is the most likely reason the
-  models explain so little. Stage durations in minutes also depend on how long
-  the participant slept, so models using proportions (for example REM percent
-  of scored time) might behave differently.
-- **Overlapping variables.** NREM duration is the sum of N1 to N4, so
-  `n3_minutes` is a component of `nrem_minutes`. The N3 coefficient therefore
-  compares recordings with the same total NREM time but a different mix of
-  stages. The same structure makes the NREM vs. REM test less informative than
-  it looks, because the NREM total adds up four stages and is expected to be
-  longer than the single REM stage.
-- **Outlying values.** `wake_minutes` ranges up to 890 minutes, far above the
-  typical recording, and a few recordings have very long REM sleep. They did
-  not distort the fit according to the influence diagnostics, but they widen
-  the prediction intervals.
+  observational. The tests and the regression show differences and associations
+  only. A slope does not mean that changing NREM time, wake time or sleep-start
+  time would change REM sleep.
+- **Selected recording and sample.** One recording per participant (the first in
+  sorted recording-ID order) was used to keep observations independent. The
+  results describe the selected night, not night-to-night variation, and they
+  apply only to the participants of the Sleep-Cassette study, not to the general
+  population. A different choice of night could change the estimates.
+- **Omitted variables.** Age, sex and sleep-fragmentation measures are not in
+  the summary file but are known to affect sleep architecture. Their absence is
+  the most likely reason the models explain so little. Stage durations in
+  minutes also depend on how long the participant slept, so models using
+  proportions (for example REM percent of scored time) might behave
+  differently.
+- **Related predictors and variable definitions.** None of the three predictors
+  is a component of another, but wake time and sleep-start time are moderately
+  correlated ($r = -0.66$), so their separate effects are hard to tell apart.
+  `sleep_start_min` is the time from the start of the recording to the start of
+  the scored sleep window, not a clock time. The NREM vs. REM test is also
+  partly structural, because NREM adds up four stages and is expected to exceed
+  the single REM stage.
+- **Outlying values.** Wake time ranges up to 890 minutes (mean 155.9 against
+  median 77.5), and a few recordings have very long REM sleep. They did not
+  distort the fit according to the influence diagnostics, but they widen the
+  prediction intervals.
 - **Multiple testing and sample size.** Two hypothesis tests and several
   coefficient tests were run without adjusting $\alpha$. With $n = 78$ the
   regression has limited power to detect small effects, so "no significant
   relationship" does not prove that no relationship exists.
-
-
-
